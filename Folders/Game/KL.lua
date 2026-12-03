@@ -78,6 +78,7 @@ local st = CFrame.identity
 local QuestCandidateCache
 local FarmLevelLimit
 local MaxFarmLevelNotified = false
+local LastStream = 0
 
 local EquipCategories = {
     Melee = SkillData.Styles,
@@ -402,7 +403,6 @@ local function IsMainQuest(Data)
         and not Data.Track
 end
 
--- คำนวณเพดานจาก QuestData และ LevelMax ของ NPC
 local function GetFarmLevelLimit()
     if FarmLevelLimit then return FarmLevelLimit end
 
@@ -453,6 +453,15 @@ local function CheckFarmLevelLimit()
     return true
 end
 
+local SkipQuests = {
+    ["Kill 1 The Ice King"] = true,
+    ["Kill 1 The Crimson Demon"] = true
+}
+
+local function CanUseQuest(Name)
+    return not SkipQuests[Name]
+end
+
 local function GetQuestCandidates(Level)
     if QuestCandidateCache and QuestCandidateCache.Level == Level then
         return QuestCandidateCache.Candidates
@@ -464,7 +473,8 @@ local function GetQuestCandidates(Level)
         local Min = NPC:GetAttribute("LevelMin")
         local Max = NPC:GetAttribute("LevelMax")
 
-        if type(Min) == "number" and type(Max) == "number"
+        if type(Min) == "number"
+            and type(Max) == "number"
             and Level >= Min then
 
             local BestQuest
@@ -472,7 +482,8 @@ local function GetQuestCandidates(Level)
 
             for Name, Data in pairs(QuestData) do
                 if IsMainQuest(Data)
-                    and Data.Level <= Level
+                    and CanUseQuest(Name)
+                    and Data.Level <= Level                    
                     and Data.Level >= Min
                     and Data.Level <= Max
                     and Data.Level > BestQuestLevel then
@@ -498,6 +509,7 @@ local function GetQuestCandidates(Level)
         if A.Min == B.Min then
             return A.QuestLevel > B.QuestLevel
         end
+
         return A.Min > B.Min
     end)
 
@@ -518,33 +530,28 @@ local function FindMonster()
     end
 
     LockedMob = nil
-
-    local MyRoot = GetRoot(Character)
-    if not MyRoot then return nil end
-
-    local BestMob, BestDistance = nil, math.huge
+    local Targets = {}
 
     for _, Folder in ipairs({MonsterFolder, BossFolder}) do
         for _, Mob in ipairs(Folder:GetChildren()) do
-            if Mob.Name == Data.Mob and IsAlive(Mob) then
-                local Root = Mob:FindFirstChild("HumanoidRootPart")
-
-                if Root then
-                    local Distance = (Root.Position - MyRoot.Position).Magnitude
-
-                    if Distance < BestDistance then
-                        BestMob, BestDistance = Mob, Distance
-                    end
-                end
+            local Root = Mob:FindFirstChild("HumanoidRootPart")
+            if Mob.Name == Data.Mob and Root and IsAlive(Mob) then
+                table.insert(Targets, Mob)
             end
         end
     end
 
-    LockedMob = BestMob
+    table.sort(Targets, function(A, B)
+        return A.Humanoid.Health < B.Humanoid.Health
+    end)
+
+    LockedMob = Targets[1]
 
     if LockedMob then
         local Root = LockedMob:FindFirstChild("HumanoidRootPart")
-        if Root then MobPositions[Data.Mob] = Root.CFrame end
+        if Root then
+            MobPositions[Data.Mob] = Root.CFrame
+        end
     end
 
     return LockedMob
@@ -553,10 +560,25 @@ end
 local function GetMonsterSpawn()
     local Data = QuestData[CurrentQuest.Value]
     if not Data then return nil end
-    local Model = ProxyFolder:FindFirstChild(Data.Mob)
-    if not Model then return nil end
-    local Root = Model:FindFirstChild("HumanoidRootPart")
-    return Root and Root.CFrame
+
+    local PlayerRoot = GetRoot()
+    local BestCFrame
+    local BestDistance
+
+    for _, Model in ipairs(ProxyFolder:GetChildren()) do
+        if Model.Name == Data.Mob then
+            local Root = GetRoot(Model)
+            if Root then
+                local Distance = PlayerRoot and (Root.Position - PlayerRoot.Position).Magnitude or 0
+                if not BestDistance or Distance < BestDistance then
+                    BestCFrame = Root.CFrame
+                    BestDistance = Distance
+                end
+            end
+        end
+    end
+
+    return BestCFrame
 end
 
 local function ChangeQuest(Target, NPC)
@@ -676,9 +698,19 @@ local function UpdateFarm()
     if IsAlive(Mob) and TargetRoot then
         Root.CFrame = TargetRoot.CFrame * st
     else
-        local SpawnCFrame = MobPositions[Data.Mob]
+        local SpawnCFrame = GetMonsterSpawn() or MobPositions[Data.Mob]
         if SpawnCFrame then
-            Root.CFrame = SpawnCFrame * st
+            if (Root.Position - SpawnCFrame.Position).Magnitude > 150 then
+                Root.CFrame = SpawnCFrame * st
+            end
+            if os.clock() - LastStream > 2 then
+                LastStream = os.clock()
+                task.spawn(function()
+                    pcall(function()
+                        LP:RequestStreamAroundAsync(SpawnCFrame.Position, 3)
+                    end)
+                end)
+            end
         end
     end
 end
