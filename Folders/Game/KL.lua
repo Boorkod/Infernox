@@ -455,7 +455,9 @@ end
 
 local SkipQuests = {
     ["Kill 1 The Ice King"] = true,
-    ["Kill 1 The Crimson Demon"] = true
+    ["Kill 1 The Crimson Demon"] = true,
+    ["Kill 1 Dark Beard"] = true
+    
 }
 
 local function CanUseQuest(Name)
