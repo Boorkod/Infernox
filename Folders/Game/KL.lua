@@ -61,8 +61,8 @@ local SPAWN_POINTS = {
  ["Dory [Lv. 350]"] = Vector3.new(-4365.7, 15.2, -2616.6),
  ["Pharaoh [Lv. 3175]"] = Vector3.new(1891.0, 48.9, 1709.0),
  ["Sally [Lv. 3450]"] = Vector3.new(-9588.7, 59.3, -5270.2),
- ["Lomeo [Lv. 3675]"] = Vector3.new(6623.4, 73.0, -2153.7),
-}
+ ["Lomeo [Lv. 3675]"] = Vector3.new(6623.4, 73.0, -2153.7)
+
 }
 
 -- UI WINDOW
