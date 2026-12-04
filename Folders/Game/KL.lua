@@ -1,29 +1,67 @@
+-- SERVICES
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local MarketplaceService = game:GetService("MarketplaceService")
+local CoreGui = game:GetService("CoreGui")
 local VIM = game:GetService("VirtualInputManager")
+
+-- PLAYER
 local LP = Players.LocalPlayer
+local PlayerGui = LP.PlayerGui
 local Stats = LP:WaitForChild("PlayerStats")
 local CurrentQuest = LP:WaitForChild("CurrentQuest")
-local QuestProgress = LP:WaitForChild("QuestProgress")
+
+-- GAME REFERENCES
 local Chest = RS:WaitForChild("Chest")
 local Remotes = Chest.Remotes.Functions
 local QuestRemote = Remotes.Quest
 local EtcRemote = Remotes.EtcFunction
-local CheckQuest = Remotes:WaitForChild("CheckQuest")
-local ProxyFolder = RS.Chest.Assets.Modules.EntityClient.Proxy
 local SkillRemote = Remotes.SkillAction
+local CheckQuest = Remotes:WaitForChild("CheckQuest")
+local RedeemRemote = Remotes:WaitForChild("redeemcode")
 local HakiRemote = Chest.Remotes.Events.Armament
 local QuestData = require(Chest.Modules.QuestManager)
 local SkillData = Chest.Modules.SkillData
+
 local NPCFolder = workspace:WaitForChild("AllNPC")
 local MonsterFolder = workspace:WaitForChild("Monster"):WaitForChild("Mon")
 local BossFolder = workspace.Monster:WaitForChild("Boss")
 local CharacterWorkshop = workspace:WaitForChild("CharacterWorkshop")
-local RepeatFrame = LP.PlayerGui.MainGui.QuestFrame.RepeatFrame
-local StatsUI = LP.PlayerGui.MainGui.StarterFrame.StatsFrame
+
+local MainGui = PlayerGui.MainGui
+local RepeatFrame = MainGui.QuestFrame.RepeatFrame
+local StatsUI = MainGui.StarterFrame.StatsFrame
 local StatsRemote = StatsUI.RemoteEvent
-local Points = StatsUI.StatsPage.FunctionBar.PointsFrame.PointText
+local PointsText = StatsUI.StatsPage.FunctionBar.PointsFrame.PointText
+
+local EquipCategories = {
+    Melee = SkillData.Styles,
+    Sword = SkillData.Swords,
+    Fruit = SkillData.Fruits
+}
+
+-- CONSTANTS
+local HUB_HASH = "e94b1a2f71e89836e2a57bfca448dd56633345b5d83ddb28ec778731eff1edff"
+local M1_DELAY = 0.5
+local STATS_DELAY = 0.5
+local REPEAT_TIMEOUT = 8
+local SKIP_QUESTS = {
+    ["Kill 1 The Ice King"] = true,
+    ["Kill 1 Dark Beard"] = true,
+    ["Kill 1 The Crimson Demon"] = true
+}
+local CODES = {
+    "4BVISITS", "MOBILEFIXED", "HALLOWEENRESET", "TRADE8SLOTS", "PITYSYSTEM",
+    "LEGACYISLAND", "MYTHICALDRAGON", "<3LEEPUNGG", "DragonColorRefund",
+    "WELCOMETOKINGLEGACY", "FREESTATSRESET", "2MFAV"
+}
+
+local SPAWN_POINTS = {
+ ["Dory [Lv. 350]"] = Vector3.new(-4365.7, 15.2, -2616.6),
+ ["Pharaoh [Lv. 3175]"] = Vector3.new(1891.0, 48.9, 1709.0),
+}
+
+-- UI WINDOW
 local MapName = MarketplaceService:GetProductInfo(game.PlaceId).Name:gsub("[%c%p%s]", "_")
 local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
 local Window = WindUI:CreateWindow({
@@ -36,152 +74,63 @@ local Window = WindUI:CreateWindow({
     Theme = "Dark",
     Resizable = true
 })
-local ConfigManager = Window.ConfigManager
-local MyConfig = ConfigManager:CreateConfig(MapName .. "/" .. LP.UserId)
+local MyConfig = Window.ConfigManager:CreateConfig(MapName .. "/" .. LP.UserId)
 
 -- SETTINGS
-_G.Farm = false
-_G.Haki = false
-_G.AutoStats = false
-_G.HidePopupEnabled = false
-_G.AutoSkillEnabled = true
-_G.SkillAimEnabled = true
-_G.FarmMode = "Above"
-_G.FarmDistance = 7
-_G.WeaponType = ""
-_G.SelectedStats = {"Melee"}
-_G.StatsAmount = 10
-_G.SkillAimTarget = nil
-_G.SkillAimMaxDistance = 1000
-_G.AutoSkillDelay = 0.5
-_G.AutoSkillKeys = {"Z", "X", "C", "V"}
-local M1Delay = 0.1
-local StatsDelay = 0.3
-local StatsIndex = 1
-local LockedMob
-local MobPositions = {}
-local LastQuest = ""
-local RepeatQuest = ""
-local SwitchingQuest = false
-local WaitingRepeat = false
-local RepeatDecisionMade = false
-local LastRepeatClick = 0
-local QuestEndedAt = 0
-local ShopRunning = false
-local WorldRunning = false
-local TargetSize = UDim2.new(999994, 0, 999994, 0)
-local HubHash = "e94b1a2f71e89836e2a57bfca448dd56633345b5d83ddb28ec778731eff1edff"
-local Character
-local HRP
-local CharacterGeneration = 0
-local st = CFrame.identity
-local QuestCandidateCache
-local FarmLevelLimit
-local MaxFarmLevelNotified = false
-local LastStream = 0
-
-local EquipCategories = {
-    Melee = SkillData.Styles,
-    Sword = SkillData.Swords,
-    Fruit = SkillData.Fruits
+local Cfg = {
+    Farm = false,
+    Haki = true,
+    AutoStats = false,
+    HidePopup = true,
+    AutoSkill = true,
+    FarmMode = "Above",
+    FarmDistance = 7,
+    WeaponType = "Melee",
+    SelectedStats = {"Melee"},
+    StatsAmount = 10,
+    SkillKeys = {"Z", "X", "C", "V"},
+    SkillDelay = 0.5,
+    AimExtraRange = 5,
+    WebhookURL = "",
+    HideKey = "LeftControl"
 }
 
--- CONFIG
-local function AddElement(Tab, ElementType, Data)
-    local Callback = Data.Callback
-    Data.Callback = function(Value)
-        if Callback then Callback(Value) end
-        task.spawn(function()
-            task.wait(1)
-            MyConfig:Save()
-        end)
-    end
-    local Element = Tab[ElementType](Tab, Data)
-    if Data.Flag then
-        MyConfig:Register(Data.Flag, Element)
-    end
-    return Element
+-- RUNTIME STATE
+local Character, HRP
+local CharGen = 0
+local LockedMob
+local AimTarget
+local FarmOffset = CFrame.identity
+
+local LastQuest, RepeatQuest = "", ""
+local SwitchingQuest, WaitingRepeat, RepeatDecided = false, false, false
+local LastRepeatClick, QuestEndedAt = 0, 0
+local CandidateCache, LevelCap, CapNotified
+
+local StatsIndex = 1
+local Busy = false
+local Redeeming = false
+local Running = {}
+
+-- HELPERS
+local function Notify(Title, Content, Duration)
+    WindUI:Notify({Title = Title, Content = Content, Duration = Duration or 3})
 end
 
 local function GetDropdown(Value)
     return type(Value) == "table" and Value[1] or Value
 end
 
-local function GetHubFrame()
-    local CoreGui = game:GetService("CoreGui")
-    local Container = CoreGui:FindFirstChild(HubHash)
-    local UI = Container and Container:FindFirstChild("WindUI")
-    local Window = UI and UI:FindFirstChild("Window")
-    return Window and Window:FindFirstChild("Frame")
-end
-
-local function ClickAccept()
-    local Position = Vector2.new(350, 300)
-    VIM:SendMouseMoveEvent(Position.X, Position.Y, game)
-    task.wait(0.1)
-    VIM:SendMouseButtonEvent(Position.X, Position.Y, 0, true, game, 0)
-    task.wait(0.1)
-    VIM:SendMouseButtonEvent(Position.X, Position.Y, 0, false, game, 0)
-    return true
-end
-
-local function WaitAndClickAccept(GUIName, Timeout)
-    local Deadline = os.clock() + (Timeout or 15)
-    while os.clock() < Deadline do
-        local GUI = LP.PlayerGui:FindFirstChild(GUIName)
-        local Dialogue = GUI and GUI:FindFirstChild("Dialogue")
-        local Accept = Dialogue and Dialogue:FindFirstChild("Accept")
-        if Dialogue and Accept and Dialogue.Visible and Accept.Visible then
-            local HubFrame = GetHubFrame()
-            local OldVisible = HubFrame and HubFrame.Visible
-            if HubFrame then
-                HubFrame.Visible = false
-            end
-            task.wait(0.2)
-            local Success = ClickAccept()
-            task.wait(1.5)
-            if HubFrame then
-                HubFrame.Visible = OldVisible
-            end
-            return Success
-        end
-        task.wait(0.2)
+local function Add(Tab, Type, Data)
+    local Callback = Data.Callback
+    Data.Callback = function(Value)
+        if Callback then Callback(Value) end
+        task.delay(1, function() MyConfig:Save() end)
     end
-    return false
+    local Element = Tab[Type](Tab, Data)
+    if Data.Flag then MyConfig:Register(Data.Flag, Element) end
+    return Element
 end
-
--- POPUP
-local function HidePopup()
-    if not _G.HidePopupEnabled then return end
-    local Popup = LP.PlayerGui:FindFirstChild("Popup")
-    if Popup and Popup:IsA("ScreenGui") then
-        Popup.Enabled = false
-    end
-end
-
-local function WatchPopup(Popup)
-    if not Popup:IsA("ScreenGui") then return end
-    if _G.HidePopupEnabled then
-        Popup.Enabled = false
-    end
-    Popup:GetPropertyChangedSignal("Enabled"):Connect(function()
-        if _G.HidePopupEnabled and Popup.Enabled then
-            Popup.Enabled = false
-        end
-    end)
-end
-
-local ExistingPopup = LP.PlayerGui:FindFirstChild("Popup")
-if ExistingPopup then WatchPopup(ExistingPopup) end
-
-LP.PlayerGui.ChildAdded:Connect(function(Child)
-    if Child.Name == "Popup" then
-        WatchPopup(Child)
-    end
-end)
-
--- LOOP MANAGER
-local Running = {}
 
 local function StartLoop(Name, Condition, Delay, Callback)
     if Running[Name] then return end
@@ -195,7 +144,11 @@ local function StartLoop(Name, Condition, Delay, Callback)
     end)
 end
 
--- CORE FUNCTIONS
+local function IsAlive(Mob)
+    local Humanoid = Mob and Mob:FindFirstChildOfClass("Humanoid")
+    return Mob and Mob.Parent and Humanoid and Humanoid.Health > 0
+end
+
 local function GetRoot(Target)
     Target = Target or LP.Character
     if not Target then return nil end
@@ -205,69 +158,96 @@ local function GetRoot(Target)
             or Target.PrimaryPart
             or Target:FindFirstChildWhichIsA("BasePart", true)
     end
-    return nil
 end
 
-local function IsAlive(Mob)
-    local Humanoid = Mob and Mob:FindFirstChildOfClass("Humanoid")
-    return Mob and Mob.Parent and Humanoid and Humanoid.Health > 0
-end
-
-local function GetEquipTool(Type)
-    local Folder = EquipCategories[Type]
-    if not Folder then return nil end
-    local Char = LP.Character
-    if Char then
-        for _, Tool in ipairs(Char:GetChildren()) do
-            if Tool:IsA("Tool") and Folder:FindFirstChild(Tool.Name .. "_Data") then
-                return Tool
-            end
-        end
-    end
-    for _, Tool in ipairs(LP.Backpack:GetChildren()) do
-        if Tool:IsA("Tool") and Folder:FindFirstChild(Tool.Name .. "_Data") then
-            return Tool
-        end
+-- POPUP
+local function HidePopup()
+    local Popup = PlayerGui:FindFirstChild("Popup")
+    if Cfg.HidePopup and Popup and Popup:IsA("ScreenGui") then
+        Popup.Enabled = false
     end
 end
 
-local function EquipToolNow()
-    if not _G.Farm then return false end
-    local Tool = GetEquipTool(_G.WeaponType)
-    local Char = LP.Character
-    local Humanoid = Char and Char:FindFirstChildOfClass("Humanoid")
-    if not Tool or not Humanoid then return false end
-    if Tool.Parent == Char then return true end
-    if Tool.Parent == LP.Backpack then
-        return pcall(function()
-            Humanoid:EquipTool(Tool)
-        end)
+local function WatchPopup(Popup)
+    if not Popup:IsA("ScreenGui") then return end
+    if Cfg.HidePopup then Popup.Enabled = false end
+    Popup:GetPropertyChangedSignal("Enabled"):Connect(function()
+        if Cfg.HidePopup and Popup.Enabled then
+            Popup.Enabled = false
+        end
+    end)
+end
+
+do
+    local Existing = PlayerGui:FindFirstChild("Popup")
+    if Existing then WatchPopup(Existing) end
+    PlayerGui.ChildAdded:Connect(function(Child)
+        if Child.Name == "Popup" then WatchPopup(Child) end
+    end)
+end
+
+-- NPC INTERACTION
+local function GetHubFrame()
+    local Container = CoreGui:FindFirstChild(HUB_HASH)
+    local UI = Container and Container:FindFirstChild("WindUI")
+    local Win = UI and UI:FindFirstChild("Window")
+    return Win and Win:FindFirstChild("Frame")
+end
+
+local function ClickAccept(Button)
+    if not Button or not Button.Visible then return false end
+    Button.AnchorPoint = Vector2.new(0.5, 0.5)
+    Button.Position = UDim2.fromScale(0.5, 0.5)
+    Button.Size = UDim2.fromOffset(5000, 5000)
+    Button.BackgroundTransparency = 1
+    local Pos = Button.AbsolutePosition + Button.AbsoluteSize / 2
+    local View = workspace.CurrentCamera.ViewportSize
+    local X = math.clamp(Pos.X, 0, View.X)
+    local Y = math.clamp(Pos.Y, 0, View.Y)
+    VIM:SendMouseMoveEvent(X, Y, game)
+    task.wait(0.2)
+    VIM:SendMouseButtonEvent(X, Y, 0, true, game, 0)
+    task.wait(0.1)
+    VIM:SendMouseButtonEvent(X, Y, 0, false, game, 0)
+    return true
+end
+
+local function WaitAndClickAccept(GUIName, Timeout)
+    local Deadline = os.clock() + (Timeout or 15)
+
+    while os.clock() < Deadline do
+        local GUI = PlayerGui:FindFirstChild(GUIName)
+        local Dialogue = GUI and GUI:FindFirstChild("Dialogue")
+        local Accept = Dialogue and Dialogue:FindFirstChild("Accept")
+
+        if Dialogue and Accept and Dialogue.Visible and Accept.Visible then
+            local Hub = GetHubFrame()
+            local OldVisible = Hub and Hub.Visible
+            if Hub then Hub.Visible = false end
+
+            task.wait(0.2)
+            local Success = ClickAccept(Accept)
+            task.wait(1.5)
+
+            if Hub then Hub.Visible = OldVisible end
+            return Success
+        end
+        task.wait(0.2)
     end
     return false
 end
 
-local function StopFarm()
-    if HRP then
-        local Clip = HRP:FindFirstChild("BodyClip")
-        if Clip then Clip:Destroy() end
-    end
-    HRP = nil
-    _G.SkillAimTarget = nil
-end
-
 local function GetNPCRoot(NPC)
-    if not NPC then return nil end
     local Current = NPC
     while Current and Current ~= NPCFolder do
+        if Current:IsA("BasePart") then return Current end
         if Current:IsA("Model") then
             if Current.PrimaryPart then return Current.PrimaryPart end
             local Root = Current:FindFirstChild("HumanoidRootPart", true)
             if Root and Root:IsA("BasePart") then return Root end
         end
-        if Current:IsA("BasePart") then return Current end
         Current = Current.Parent
     end
-    return nil
 end
 
 local function TeleportToNPC(NPC)
@@ -275,120 +255,96 @@ local function TeleportToNPC(NPC)
     local Root = Char:FindFirstChild("HumanoidRootPart")
     local NPCRoot = GetNPCRoot(NPC)
     if not Root or not NPCRoot then return false end
+
     Root.CFrame = NPCRoot.CFrame * CFrame.new(0, 0, 3)
     task.wait(1)
     return true
 end
 
--- FIGHTING STYLE SHOP
-local function AutoAccept(Name)
-    return WaitAndClickAccept(Name, 15)
-end
+local function Interact(NPC, Name)
+    if Busy then return false end
+    Busy = true
 
-local function BuyStyle(Name)
-    if ShopRunning then return false end
-    ShopRunning = true
-    local Success, Result = pcall(function()
-        local NPC = NPCFolder:FindFirstChild(Name)
-        if not NPC then error("NPC Not Found: " .. Name) end
-        if not TeleportToNPC(NPC) then
-            error("Teleport Failed: " .. Name)
-        end
+    local Ok, Err = pcall(function()
+        if not NPC then error("NPC Not Found: " .. Name, 0) end
+        if not TeleportToNPC(NPC) then error("Teleport Failed: " .. Name, 0) end
         task.wait(0.5)
         CheckQuest:InvokeServer(NPC)
-        if not AutoAccept(Name) then
-            error("Accept GUI Timeout: " .. Name)
+        if not WaitAndClickAccept(Name, 15) then
+            error("Accept GUI Timeout: " .. Name, 0)
         end
     end)
-    ShopRunning = false
-    WindUI:Notify({
-        Title = "Fighting Style",
-        Content = Success and (Name .. " Completed") or tostring(Result),
-        Duration = 3
-    })
-    return Success
+
+    Busy = false
+    Notify("NPC", Ok and (Name .. " Completed") or tostring(Err))
+    return Ok
 end
 
-local function WaterStyleShop()
-    return BuyStyle("WaterStyleShop")
-end
+-- EQUIP
+local function GetEquipTool(Type)
+    local Folder = EquipCategories[Type]
+    if not Folder then return nil end
 
-local function DarkLegShop()
-    return BuyStyle("DarkLegShop")
-end
-
-local function DragonClawShop()
-    return BuyStyle("DragonClawShop")
-end
-
-local function ElectroShop()
-    return BuyStyle("ElectroShop")
-end
-
-local function CyborgShop()
-    return BuyStyle("CyborgShop")
-end
-
-local function WorldNPC(NPC, GUIName)
-    if WorldRunning then return false end
-    WorldRunning = true
-    local Success, Result = pcall(function()
-        if not TeleportToNPC(NPC) then
-            error("Teleport Failed: " .. GUIName)
+    for _, Container in ipairs({LP.Character, LP.Backpack}) do
+        if Container then
+            for _, Tool in ipairs(Container:GetChildren()) do
+                if Tool:IsA("Tool") and Folder:FindFirstChild(Tool.Name .. "_Data") then
+                    return Tool
+                end
+            end
         end
-        task.wait(0.5)
-        CheckQuest:InvokeServer(NPC)
-        if not WaitAndClickAccept(GUIName, 15) then
-            error("Accept GUI Timeout: " .. GUIName)
-        end
-    end)
-    WorldRunning = false
-    if not Success then
-        WindUI:Notify({
-            Title = "NPC Interaction",
-            Content = tostring(Result),
-            Duration = 3
-        })
     end
-    return Success
 end
 
-function RunElitePirate()
-    return WorldNPC(RS.NPC:WaitForChild("Elite Pirate"), "Elite Pirate")
+local function EquipToolNow()
+    if not Cfg.Farm then return false end
+
+    local Char = LP.Character
+    local Humanoid = Char and Char:FindFirstChildOfClass("Humanoid")
+    local Tool = GetEquipTool(Cfg.WeaponType)
+    if not Tool or not Humanoid then return false end
+
+    if Tool.Parent == Char then return true end
+    if Tool.Parent == LP.Backpack then
+        return pcall(function() Humanoid:EquipTool(Tool) end)
+    end
+    return false
 end
 
-function RunTheSquid()
-    return WorldNPC(NPCFolder:WaitForChild("The Squid"), "The Squid")
+-- FARM POSITION
+local function StopFarm()
+    local Clip = HRP and HRP:FindFirstChild("BodyClip")
+    if Clip then Clip:Destroy() end
+    HRP = nil
+    AimTarget = nil
 end
 
-local function ModeFarm()
+local FarmOffsets = {
+    Behind = function(D) return CFrame.new(0, 0, D) end,
+    Above = function(D) return CFrame.new(0, D, 0) * CFrame.Angles(math.rad(-90), 0, 0) end,
+    Below = function(D) return CFrame.new(0, -D, 0) * CFrame.Angles(math.rad(90), 0, 0) end
+}
+
+local function ApplyFarmMode()
     if not HRP or not HRP.Parent then return end
-    local Offset = CFrame.identity
-    local Rotation = CFrame.identity
-    if _G.FarmMode == "Behind" then
-        Offset = CFrame.new(0, 0, _G.FarmDistance)
-    elseif _G.FarmMode == "Above" then
-        Offset = CFrame.new(0, _G.FarmDistance, 0)
-        Rotation = CFrame.Angles(math.rad(-90), 0, 0)
-    elseif _G.FarmMode == "Under" then
-        Offset = CFrame.new(0, -_G.FarmDistance, 0)
-        Rotation = CFrame.Angles(math.rad(90), 0, 0)
-    end
-    st = Offset * Rotation
+
+    local GetOffset = FarmOffsets[Cfg.FarmMode] or FarmOffsets.Above
+    FarmOffset = GetOffset(Cfg.FarmDistance)
+
     local Clip = HRP:FindFirstChild("BodyClip")
     if not Clip then
         Clip = Instance.new("BodyVelocity")
         Clip.Name = "BodyClip"
+        Clip.MaxForce = Vector3.new(1e9, 1e9, 1e9)
+        Clip.P = 1e6
         Clip.Parent = HRP
     end
-    Clip.MaxForce = Vector3.new(1e9, 1e9, 1e9)
-    Clip.P = 1e6
     Clip.Velocity = Vector3.zero
     HRP.AssemblyLinearVelocity = Vector3.zero
     HRP.AssemblyAngularVelocity = Vector3.zero
 end
 
--- QUEST FUNCTIONS
+-- QUEST DATA
 local function IsMainQuest(Data)
     return type(Data) == "table"
         and type(Data.Level) == "number"
@@ -403,141 +359,194 @@ local function IsMainQuest(Data)
         and not Data.Track
 end
 
-local function GetFarmLevelLimit()
-    if FarmLevelLimit then return FarmLevelLimit end
+local function GetLevelCap()
+    if LevelCap then return LevelCap end
 
-    local MaxQuestLevel = 0
-    local MaxNPCLevel = 0
-
+    local Cap = 0
     for _, Data in pairs(QuestData) do
-        if IsMainQuest(Data) then
-            MaxQuestLevel = math.max(MaxQuestLevel, Data.Level)
-        end
+        if IsMainQuest(Data) then Cap = math.max(Cap, Data.Level) end
     end
-
     for _, NPC in ipairs(NPCFolder:GetDescendants()) do
         local Max = NPC:GetAttribute("LevelMax")
-        if type(Max) == "number" then
-            MaxNPCLevel = math.max(MaxNPCLevel, Max)
-        end
+        if type(Max) == "number" then Cap = math.max(Cap, Max) end
     end
 
-    FarmLevelLimit = math.max(MaxQuestLevel, MaxNPCLevel)
-    return FarmLevelLimit
+    LevelCap = Cap
+    return Cap
 end
 
-local function CheckFarmLevelLimit()
-    if not _G.Farm then return true end
+local function FarmBlocked()
+    if not Cfg.Farm then return true end
 
-    local MaxLevel = GetFarmLevelLimit()
-    if MaxLevel <= 0 or Stats.lvl.Value <= MaxLevel then
-        return false
-    end
+    local Cap = GetLevelCap()
+    if Cap <= 0 or Stats.lvl.Value <= Cap then return false end
 
-    _G.Farm = false
+    Cfg.Farm = false
     LockedMob = nil
     WaitingRepeat = false
-    RepeatDecisionMade = true
-    _G.SkillAimTarget = nil
+    RepeatDecided = true
     StopFarm()
 
-    if not MaxFarmLevelNotified then
-        MaxFarmLevelNotified = true
-        WindUI:Notify({
-            Title = "Auto Farm",
-            Content = "Max Farm Level Reached! (" .. MaxLevel .. ")",
-            Duration = 5
-        })
+    if not CapNotified then
+        CapNotified = true
+        Notify("Auto Farm", "Max Farm Level Reached! (" .. Cap .. ")", 5)
     end
-
     return true
 end
 
-local SkipQuests = {
-    ["Kill 1 The Ice King"] = true,
-    ["Kill 1 The Crimson Demon"] = true,
-    ["Kill 1 Dark Beard"] = true
-    
-}
-
-local function CanUseQuest(Name)
-    return not SkipQuests[Name]
-end
-
 local function GetQuestCandidates(Level)
-    if QuestCandidateCache and QuestCandidateCache.Level == Level then
-        return QuestCandidateCache.Candidates
+    if CandidateCache and CandidateCache.Level == Level then
+        return CandidateCache.List
     end
 
-    local Candidates = {}
+    local List = {}
 
     for _, NPC in ipairs(NPCFolder:GetDescendants()) do
         local Min = NPC:GetAttribute("LevelMin")
         local Max = NPC:GetAttribute("LevelMax")
 
-        if type(Min) == "number"
-            and type(Max) == "number"
-            and Level >= Min then
-
-            local BestQuest
-            local BestQuestLevel = -1
+        if type(Min) == "number" and type(Max) == "number" and Level >= Min then
+            local BestQuest, BestLevel = nil, -1
 
             for Name, Data in pairs(QuestData) do
                 if IsMainQuest(Data)
-                    and CanUseQuest(Name)
-                    and Data.Level <= Level                    
+                    and not SKIP_QUESTS[Name]
+                    and Data.Level <= Level
                     and Data.Level >= Min
                     and Data.Level <= Max
-                    and Data.Level > BestQuestLevel then
-
-                    BestQuest = Name
-                    BestQuestLevel = Data.Level
+                    and Data.Level > BestLevel then
+                    BestQuest, BestLevel = Name, Data.Level
                 end
             end
 
             if BestQuest then
-                table.insert(Candidates, {
-                    NPC = NPC,
-                    Quest = BestQuest,
-                    QuestLevel = BestQuestLevel,
-                    Min = Min,
-                    Max = Max
-                })
+                table.insert(List, {NPC = NPC, Quest = BestQuest, QuestLevel = BestLevel, Min = Min})
             end
         end
     end
 
-    table.sort(Candidates, function(A, B)
-        if A.Min == B.Min then
-            return A.QuestLevel > B.QuestLevel
-        end
-
+    table.sort(List, function(A, B)
+        if A.Min == B.Min then return A.QuestLevel > B.QuestLevel end
         return A.Min > B.Min
     end)
 
-    QuestCandidateCache = {
-        Level = Level,
-        Candidates = Candidates
-    }
-
-    return Candidates
+    CandidateCache = {Level = Level, List = List}
+    return List
 end
 
+local function BestCandidate()
+    return GetQuestCandidates(Stats.lvl.Value)[1]
+end
+
+local function ChangeQuest(Target, NPC)
+    if SwitchingQuest or not Target or FarmBlocked() then return end
+
+    SwitchingQuest = true
+    WaitingRepeat = false
+    RepeatDecided = false
+    RepeatQuest = ""
+    LockedMob = nil
+
+    pcall(function()
+        if CurrentQuest.Value ~= "" then
+            EtcRemote:InvokeServer("CancelQuest", {})
+            task.wait(0.5)
+        end
+        if CurrentQuest.Value == "" and not FarmBlocked() then
+            if NPC then TeleportToNPC(NPC) end
+            if not FarmBlocked() then
+                QuestRemote:InvokeServer("take", Target)
+            end
+        end
+    end)
+
+    task.wait(1)
+    SwitchingQuest = false
+end
+
+local function UpdateQuest()
+    if FarmBlocked() or WaitingRepeat or SwitchingQuest then return end
+
+    local Candidate = BestCandidate()
+    if Candidate and CurrentQuest.Value ~= Candidate.Quest then
+        ChangeQuest(Candidate.Quest, Candidate.NPC)
+    end
+end
+
+local function CheckLevelChange()
+    if FarmBlocked() or SwitchingQuest or CurrentQuest.Value == "" then return end
+
+    local Current = QuestData[CurrentQuest.Value]
+    local Candidate = BestCandidate()
+    local New = Candidate and QuestData[Candidate.Quest]
+
+    if Current and New and New.Level > Current.Level then
+        ChangeQuest(Candidate.Quest, Candidate.NPC)
+    end
+end
+
+local function AutoRepeat()
+    if FarmBlocked() or not WaitingRepeat or not RepeatFrame.Visible
+        or RepeatDecided or SwitchingQuest
+        or os.clock() - LastRepeatClick < 2 then
+        return
+    end
+
+    local Candidate = BestCandidate()
+    LastRepeatClick = os.clock()
+    RepeatDecided = true
+
+    local Yes = RepeatFrame:FindFirstChild("Yes")
+    local No = RepeatFrame:FindFirstChild("No")
+
+    if Candidate and Candidate.Quest == RepeatQuest and Yes then
+        firesignal(Yes.MouseButton1Click)
+        return
+    end
+
+    if No then firesignal(No.MouseButton1Click) end
+    task.delay(1.5, function()
+        WaitingRepeat = false
+        if Cfg.Farm then UpdateQuest() end
+    end)
+end
+
+local function QuestTick()
+    if FarmBlocked() then return end
+    AutoRepeat()
+
+    if WaitingRepeat and CurrentQuest.Value == "" and os.clock() - QuestEndedAt > REPEAT_TIMEOUT then
+        WaitingRepeat, RepeatDecided = false, false
+        return UpdateQuest()
+    end
+
+    if CurrentQuest.Value ~= "" then
+        return CheckLevelChange()
+    end
+    if not WaitingRepeat then
+        return UpdateQuest()
+    end
+    if not RepeatFrame.Visible and not RepeatDecided and os.clock() - QuestEndedAt > 2 then
+        WaitingRepeat = false
+        UpdateQuest()
+    end
+end
+
+-- MONSTER / COMBAT
 local function FindMonster()
     local Data = QuestData[CurrentQuest.Value]
     if not Data then return nil end
 
-    if IsAlive(LockedMob) and LockedMob.Name == Data.Mob then
+    if IsAlive(LockedMob)
+        and LockedMob.Name == Data.Mob
+        and (LockedMob:IsDescendantOf(MonsterFolder) or LockedMob:IsDescendantOf(BossFolder)) then
         return LockedMob
     end
 
-    LockedMob = nil
     local Targets = {}
-
     for _, Folder in ipairs({MonsterFolder, BossFolder}) do
         for _, Mob in ipairs(Folder:GetChildren()) do
-            local Root = Mob:FindFirstChild("HumanoidRootPart")
-            if Mob.Name == Data.Mob and Root and IsAlive(Mob) then
+            if Mob.Name == Data.Mob and Mob:FindFirstChild("HumanoidRootPart") and IsAlive(Mob) then
                 table.insert(Targets, Mob)
             end
         end
@@ -548,136 +557,15 @@ local function FindMonster()
     end)
 
     LockedMob = Targets[1]
-
-    if LockedMob then
-        local Root = LockedMob:FindFirstChild("HumanoidRootPart")
-        if Root then
-            MobPositions[Data.Mob] = Root.CFrame
-        end
-    end
-
     return LockedMob
 end
 
-local function GetMonsterSpawn()
-    local Data = QuestData[CurrentQuest.Value]
-    if not Data then return nil end
-
-    local PlayerRoot = GetRoot()
-    local BestCFrame
-    local BestDistance
-
-    for _, Model in ipairs(ProxyFolder:GetChildren()) do
-        if Model.Name == Data.Mob then
-            local Root = GetRoot(Model)
-            if Root then
-                local Distance = PlayerRoot and (Root.Position - PlayerRoot.Position).Magnitude or 0
-                if not BestDistance or Distance < BestDistance then
-                    BestCFrame = Root.CFrame
-                    BestDistance = Distance
-                end
-            end
-        end
-    end
-
-    return BestCFrame
-end
-
-local function ChangeQuest(Target, NPC)
-    if SwitchingQuest or not Target or CheckFarmLevelLimit() then return end
-
-    SwitchingQuest = true
-    WaitingRepeat = false
-    RepeatDecisionMade = false
-    RepeatQuest = ""
-    LockedMob = nil
-
-    local Success = pcall(function()
-        if CurrentQuest.Value ~= "" then
-            EtcRemote:InvokeServer("CancelQuest", {})
-            task.wait(0.5)
-        end
-        if CurrentQuest.Value == "" and _G.Farm then
-            if CheckFarmLevelLimit() then return end
-            if NPC then TeleportToNPC(NPC) end
-            if _G.Farm and not CheckFarmLevelLimit() then
-                QuestRemote:InvokeServer("take", Target)
-            end
-        end
-    end)
-
-    task.wait(1)
-    SwitchingQuest = false
-    return Success
-end
-
-local function UpdateQuest()
-    if CheckFarmLevelLimit() then return end
-    if WaitingRepeat or SwitchingQuest then return end
-
-    local Candidates = GetQuestCandidates(Stats.lvl.Value)
-    local Candidate = Candidates[1]
-
-    if Candidate and CurrentQuest.Value ~= Candidate.Quest then
-        ChangeQuest(Candidate.Quest, Candidate.NPC)
-    end
-end
-
-local function CheckLevelChange()
-    if CheckFarmLevelLimit() then return end
-    if SwitchingQuest or CurrentQuest.Value == "" then return end
-
-    local CurrentData = QuestData[CurrentQuest.Value]
-    if not CurrentData then return end
-
-    local Candidates = GetQuestCandidates(Stats.lvl.Value)
-    local Candidate = Candidates[1]
-    local NewData = Candidate and QuestData[Candidate.Quest]
-
-    if NewData and NewData.Level > CurrentData.Level then
-        ChangeQuest(Candidate.Quest, Candidate.NPC)
-    end
-end
-
-local function AutoRepeat()
-    if CheckFarmLevelLimit() then return end
-
-    if not WaitingRepeat or not RepeatFrame.Visible or RepeatDecisionMade
-        or SwitchingQuest or os.clock() - LastRepeatClick < 2 then
-        return
-    end
-
-    local Candidates = GetQuestCandidates(Stats.lvl.Value)
-    local Candidate = Candidates[1]
-    local Target = Candidate and Candidate.Quest
-
-    LastRepeatClick = os.clock()
-    RepeatDecisionMade = true
-
-    if Target == RepeatQuest and RepeatFrame:FindFirstChild("Yes") then
-        firesignal(RepeatFrame.Yes.MouseButton1Click)
-    else
-        if RepeatFrame:FindFirstChild("No") then
-            firesignal(RepeatFrame.No.MouseButton1Click)
-        end
-
-        task.delay(1.5, function()
-            WaitingRepeat = false
-            if _G.Farm then UpdateQuest() end
-        end)
-    end
-end
-
--- FARM ACTIONS
 local function UpdateFarm()
-    if CheckFarmLevelLimit() then return end
-    if not _G.Farm then StopFarm() return end
-    if not Character or Character ~= LP.Character then StopFarm() return end
+    if FarmBlocked() then return end
 
-    local Root = Character:FindFirstChild("HumanoidRootPart")
-    local Humanoid = Character:FindFirstChildOfClass("Humanoid")
-
-    if not Root or not Humanoid or Humanoid.Health <= 0 then
+    local Root = Character and Character == LP.Character and Character:FindFirstChild("HumanoidRootPart")
+    local Humanoid = Root and Character:FindFirstChildOfClass("Humanoid")
+    if not Humanoid or Humanoid.Health <= 0 then
         StopFarm()
         return
     end
@@ -687,115 +575,90 @@ local function UpdateFarm()
         HRP = Root
     end
 
-    ModeFarm()
-
-    if CurrentQuest.Value == "" or SwitchingQuest then return end
+    ApplyFarmMode()
 
     local Data = QuestData[CurrentQuest.Value]
-    if not Data then return end
+    if CurrentQuest.Value == "" or SwitchingQuest or not Data then return end
 
     local Mob = FindMonster()
     local TargetRoot = Mob and Mob:FindFirstChild("HumanoidRootPart")
 
     if IsAlive(Mob) and TargetRoot then
-        Root.CFrame = TargetRoot.CFrame * st
+        Root.CFrame = TargetRoot.CFrame * FarmOffset
     else
-        local SpawnCFrame = GetMonsterSpawn() or MobPositions[Data.Mob]
-        if SpawnCFrame then
-            if (Root.Position - SpawnCFrame.Position).Magnitude > 150 then
-                Root.CFrame = SpawnCFrame * st
-            end
-            if os.clock() - LastStream > 2 then
-                LastStream = os.clock()
-                task.spawn(function()
-                    pcall(function()
-                        LP:RequestStreamAroundAsync(SpawnCFrame.Position, 3)
-                    end)
-                end)
-            end
+        LockedMob = nil
+        AimTarget = nil
+
+        local Point = SPAWN_POINTS[Data.Mob]
+        if Point then
+            Root.CFrame = CFrame.new(Point) * FarmOffset
         end
     end
 end
 
 local function AutoM1Action()
-    if not _G.Farm or not Character or Character ~= LP.Character then return end
+    if not Cfg.Farm or not Character or Character ~= LP.Character then return end
+    if Cfg.WeaponType == "Fruit" then return end
 
     local Humanoid = Character:FindFirstChildOfClass("Humanoid")
-    if not Humanoid or Humanoid.Health <= 0 then return end
-
-    local Mob = FindMonster()
-    if not IsAlive(Mob) then return end
-
     local Tool = Character:FindFirstChildOfClass("Tool")
-    if not Tool then return end
+    if not Humanoid or Humanoid.Health <= 0 or not Tool then return end
+    if not IsAlive(FindMonster()) then return end
 
-    local SwordName = Stats:FindFirstChild("SwordName")
-    local FightingStyle = Stats:FindFirstChild("FightingStyle")
-    local Sword = SwordName and tostring(SwordName.Value)
-    local Style = FightingStyle and tostring(FightingStyle.Value)
+    local SwordValue = Stats:FindFirstChild("SwordName")
+    local StyleValue = Stats:FindFirstChild("FightingStyle")
+    local Sword = SwordValue and tostring(SwordValue.Value)
+    local Style = StyleValue and tostring(StyleValue.Value)
     local SkillName
 
     if Sword and Sword ~= "None" and Tool.Name == Sword then
         SkillName = "SW_" .. Sword .. "_M1"
-    else
-        if not Style then return end
+    elseif Style then
         SkillName = "FS_" .. Style .. "_M1"
+    else
+        return
     end
 
-    if not IsAlive(Mob) then return end
-
-    pcall(function()
-        SkillRemote:InvokeServer(SkillName)
-    end)
+    pcall(function() SkillRemote:InvokeServer(SkillName) end)
 end
 
--- AUTO SKILL
-local function autoskill(Target)
-    if not _G.Farm or not _G.SkillAimEnabled or not IsAlive(Target) then
-        _G.SkillAimTarget = nil
-        return false
-    end
-
-    local Root = Target:FindFirstChild("HumanoidRootPart")
+-- AUTO SKILL + AIM
+local function UpdateAim(Target)
+    local Root = IsAlive(Target) and Target:FindFirstChild("HumanoidRootPart")
     local PlayerRoot = GetRoot()
 
-    if not Root or not PlayerRoot
-        or (PlayerRoot.Position - Root.Position).Magnitude > _G.SkillAimMaxDistance then
-        _G.SkillAimTarget = nil
-        return false
+    if Cfg.Farm and Cfg.AutoSkill and Root and PlayerRoot
+        and (PlayerRoot.Position - Root.Position).Magnitude <= Cfg.FarmDistance + Cfg.AimExtraRange then
+        AimTarget = Root
+        return true
     end
 
-    _G.SkillAimTarget = Root
-    return true
+    AimTarget = nil
+    return false
 end
 
 task.spawn(function()
     while task.wait(0.1) do
-        local Mob = _G.Farm and _G.SkillAimEnabled and FindMonster()
-        if Mob then
-            autoskill(Mob)
-        else
-            _G.SkillAimTarget = nil
-        end
+        local Mob = Cfg.Farm and Cfg.AutoSkill and FindMonster()
+        if Mob then UpdateAim(Mob) else AimTarget = nil end
     end
 end)
 
 local OldNamecall
 OldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-    local Args = {...}
+    if self == SkillRemote
+        and Cfg.Farm and Cfg.AutoSkill
+        and AimTarget and AimTarget.Parent
+        and getnamecallmethod() == "InvokeServer" then
+        local Count = select("#", ...)
+        local Args = {...}
 
-    if _G.Farm and _G.SkillAimEnabled
-        and self == SkillRemote
-        and getnamecallmethod() == "InvokeServer"
-        and type(Args[1]) == "string"
-        and (Args[1]:match("^FS_") or Args[1]:match("^SW_"))
-        and type(Args[2]) == "table" then
-
-        local Target = _G.SkillAimTarget
-        if Target and Target.Parent then
+        if type(Args[1]) == "string"
+            and (Args[1]:match("^FS_") or Args[1]:match("^SW_"))
+            and type(Args[2]) == "table" then
             Args[2] = table.clone(Args[2])
-            Args[2].MouseHit = Target.CFrame
-            return OldNamecall(self, unpack(Args))
+            Args[2].MouseHit = AimTarget.CFrame
+            return OldNamecall(self, unpack(Args, 1, Count))
         end
     end
 
@@ -803,24 +666,20 @@ OldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
 end))
 
 local function AutoSkillAction()
-    if not _G.Farm or not _G.AutoSkillEnabled then
-        _G.SkillAimTarget = nil
+    if not Cfg.Farm or not Cfg.AutoSkill then
+        AimTarget = nil
         return
     end
 
     local Mob = FindMonster()
     if not IsAlive(Mob) then return end
+    UpdateAim(Mob)
 
-    autoskill(Mob)
-
-    for _, Key in ipairs(_G.AutoSkillKeys) do
-        if not _G.Farm or not _G.AutoSkillEnabled then break end
-        if CheckFarmLevelLimit() then break end
+    for _, Key in ipairs(Cfg.SkillKeys) do
+        if not Cfg.Farm or not Cfg.AutoSkill or FarmBlocked() then break end
         if not IsAlive(Mob) or FindMonster() ~= Mob then break end
 
-        if _G.SkillAimEnabled then
-            autoskill(Mob)
-        end
+        UpdateAim(Mob)
 
         local KeyCode = Enum.KeyCode[Key]
         if KeyCode then
@@ -828,17 +687,16 @@ local function AutoSkillAction()
             task.wait(0.05)
             VIM:SendKeyEvent(false, KeyCode, false, game)
         end
-
-        task.wait(_G.AutoSkillDelay)
+        task.wait(Cfg.SkillDelay)
     end
 end
 
--- STATS
+-- STATS / HAKI / CODES
 local function AddStats()
-    local Selected = _G.SelectedStats
+    local Selected = Cfg.SelectedStats
     if type(Selected) ~= "table" or #Selected == 0 then return end
 
-    local Available = tonumber(Points.ContentText:match("%d+"))
+    local Available = tonumber(PointsText.ContentText:match("%d+"))
     if not Available or Available <= 0 then return end
 
     if StatsIndex > #Selected then StatsIndex = 1 end
@@ -846,153 +704,99 @@ local function AddStats()
     StatsIndex += 1
 
     if StatName then
-        StatsRemote:FireServer(StatName, math.min(_G.StatsAmount, Available))
+        StatsRemote:FireServer(StatName, math.min(Cfg.StatsAmount, Available))
     end
 end
 
--- PUBLIC FUNCTIONS
-function AutoFarm()
-    StartLoop("Farm", function()
-        return _G.Farm
-    end, 0, UpdateFarm)
-end
+local function ToggleHaki(State)
+    Cfg.Haki = State
+    if not State then return end
 
-function AutoEquip()
-    StartLoop("Equip", function()
-        return _G.Farm
-    end, 1.5, EquipToolNow)
-end
-
-function AutoQuest()
-    StartLoop("Quest", function()
-        return _G.Farm
-    end, 1.5, function()
-        if CheckFarmLevelLimit() then return end
-
-        AutoRepeat()
-
-        if CurrentQuest.Value == "" then
-            if WaitingRepeat then
-                if not RepeatFrame.Visible and not RepeatDecisionMade
-                    and os.clock() - QuestEndedAt > 2 then
-                    WaitingRepeat = false
-                    UpdateQuest()
-                end
-            else
-                UpdateQuest()
-            end
-        else
-            CheckLevelChange()
+    StartLoop("Haki", function() return Cfg.Haki end, 1, function()
+        local Char = LP.Character
+        local Humanoid = Char and Char:FindFirstChildOfClass("Humanoid")
+        if Humanoid and Humanoid.Health > 0
+            and not CharacterWorkshop:FindFirstChild(LP.Name .. "ArmamentGroup") then
+            HakiRemote:FireServer()
         end
     end)
 end
 
-function AutoM1()
-    StartLoop("M1", function()
-        return _G.Farm
-    end, M1Delay, AutoM1Action)
+local function RedeemAllCodes()
+    if Redeeming then return end
+    Redeeming = true
+
+    task.spawn(function()
+        for _, Code in ipairs(CODES) do
+            pcall(function() RedeemRemote:InvokeServer(Code) end)
+            task.wait(1)
+        end
+        Redeeming = false
+    end)
 end
 
-function AutoSkill()
-    StartLoop("Skill", function()
-        return _G.Farm and _G.AutoSkillEnabled
-    end, 1, AutoSkillAction)
-end
+-- FARM LOOPS
+local function FarmOn() return Cfg.Farm end
 
-local function StartAutoStats()
-    StartLoop("Stats", function()
-        return _G.AutoStats
-    end, StatsDelay, AddStats)
-end
+local FarmLoops = {
+    {"Farm", 0, UpdateFarm},
+    {"Equip", 1.5, EquipToolNow},
+    {"Quest", 1.5, QuestTick},
+    {"M1", M1_DELAY, AutoM1Action},
+    {"Skill", 1, AutoSkillAction, function() return Cfg.Farm and Cfg.AutoSkill end}
+}
 
--- HAKI
-local function ToggleHaki(State)
-    _G.Haki = State
-
-    if State then
-        StartLoop("Haki", function()
-            return _G.Haki
-        end, 1, function()
-            local Char = LP.Character
-            local Humanoid = Char and Char:FindFirstChildOfClass("Humanoid")
-
-            if Char and Humanoid and Humanoid.Health > 0 then
-                local ArmamentName = LP.Name .. "ArmamentGroup"
-                if not CharacterWorkshop:FindFirstChild(ArmamentName) then
-                    HakiRemote:FireServer()
-                end
-            end
-        end)
+local function StartFarmLoops()
+    for _, Loop in ipairs(FarmLoops) do
+        StartLoop(Loop[1], Loop[4] or FarmOn, Loop[2], Loop[3])
     end
 end
 
--- CHARACTER
-local function WatchCharacterEquip(Char)
-    Char.ChildRemoved:Connect(function(Tool)
-        if not Tool:IsA("Tool") then return end
-        task.defer(function()
-            if _G.Farm then EquipToolNow() end
-        end)
+-- CHARACTER EVENTS
+local function OnToolChanged(Tool)
+    if not Tool:IsA("Tool") then return end
+    task.defer(function()
+        if Cfg.Farm then EquipToolNow() end
     end)
 end
 
-LP.Backpack.ChildAdded:Connect(function(Tool)
-    if not Tool:IsA("Tool") then return end
-    task.defer(function()
-        if _G.Farm then EquipToolNow() end
-    end)
-end)
-
 local function ResetCharacter(NewCharacter)
-    CharacterGeneration += 1
-    local Generation = CharacterGeneration
+    CharGen += 1
+    local Gen = CharGen
 
     StopFarm()
     HidePopup()
     LockedMob = nil
     Character = NewCharacter
-    HRP = nil
-
-    WatchCharacterEquip(NewCharacter)
+    NewCharacter.ChildRemoved:Connect(OnToolChanged)
 
     task.spawn(function()
         local Humanoid = NewCharacter:WaitForChild("Humanoid", 15)
         local Root = NewCharacter:WaitForChild("HumanoidRootPart", 15)
+        if Gen ~= CharGen or not Humanoid or not Root or Humanoid.Health <= 0 then return end
 
-        if Generation ~= CharacterGeneration then return end
-        if not Humanoid or not Root or Humanoid.Health <= 0 then return end
-
-        Character = NewCharacter
         HRP = Root
-        LockedMob = nil
-
         task.wait(0.5)
-
-        if Generation ~= CharacterGeneration then return end
+        if Gen ~= CharGen then return end
 
         HidePopup()
 
-        if _G.Farm and not CheckFarmLevelLimit() then
-            AutoEquip()
-            AutoFarm()
-            AutoQuest()
-            AutoM1()
-            AutoSkill()
-
-            if CurrentQuest.Value == "" and not WaitingRepeat then
-                UpdateQuest()
-            elseif CurrentQuest.Value ~= "" then
+        if Cfg.Farm and not FarmBlocked() then
+            StartFarmLoops()
+            if CurrentQuest.Value ~= "" then
                 CheckLevelChange()
+            elseif not WaitingRepeat then
+                UpdateQuest()
             end
         end
     end)
 end
 
+LP.Backpack.ChildAdded:Connect(OnToolChanged)
 LP.CharacterAdded:Connect(ResetCharacter)
-
-LP.CharacterRemoving:Connect(function(OldCharacter)
-    if Character == OldCharacter then
-        CharacterGeneration += 1
+LP.CharacterRemoving:Connect(function(Old)
+    if Character == Old then
+        CharGen += 1
         Character = nil
         LockedMob = nil
         StopFarm()
@@ -1000,184 +804,112 @@ LP.CharacterRemoving:Connect(function(OldCharacter)
 end)
 
 Stats.lvl.Changed:Connect(function()
-    if _G.Farm then
-        task.defer(function()
-            if not CheckFarmLevelLimit() then
-                CheckLevelChange()
-            end
-        end)
+    if Cfg.Farm then
+        task.defer(CheckLevelChange)
     end
 end)
 
 CurrentQuest.Changed:Connect(function()
-    local NewQuest = CurrentQuest.Value
+    local New = CurrentQuest.Value
+    LockedMob = nil
 
-    if NewQuest == "" and LastQuest ~= "" then
+    if New == "" and LastQuest ~= "" then
         RepeatQuest = LastQuest
         WaitingRepeat = true
-        RepeatDecisionMade = false
+        RepeatDecided = false
         QuestEndedAt = os.clock()
-        LockedMob = nil
         StopFarm()
-    elseif NewQuest ~= "" then
+    elseif New ~= "" then
         WaitingRepeat = false
-        RepeatDecisionMade = false
+        RepeatDecided = false
         RepeatQuest = ""
-        LockedMob = nil
-        _G.SkillAimTarget = nil
+        AimTarget = nil
     end
 
-    LastQuest = NewQuest
+    LastQuest = New
 end)
 
-if LP.Character then
-    ResetCharacter(LP.Character)
+if LP.Character then ResetCharacter(LP.Character) end
+
+-- UI: TABS
+for _, Tag in ipairs({
+    {"v0.0.1", "github", "#30ff6a"},
+    {"Beta Test", "shield-check", "#3aa0ff"},
+    {"Mobile", "smartphone", "#ffaa00"}
+}) do
+    Window:Tag({Title = Tag[1], Icon = Tag[2], Color = Color3.fromHex(Tag[3]), Radius = 10})
 end
-
-local Codes = {
-    "4BVISITS",
-    "MOBILEFIXED",
-    "HALLOWEENRESET",
-    "TRADE8SLOTS",
-    "PITYSYSTEM",
-    "LEGACYISLAND",
-    "MYTHICALDRAGON",
-    "<3LEEPUNGG",
-    "DragonColorRefund",
-    "WELCOMETOKINGLEGACY",
-    "FREESTATSRESET",
-    "2MFAV"
-}
-
-local RedeemRemote = game:GetService("ReplicatedStorage")
-    :WaitForChild("Chest")
-    :WaitForChild("Remotes")
-    :WaitForChild("Functions")
-    :WaitForChild("redeemcode")
-
-local Redeeming = false
-
-local function RedeemAllCodes()
-    if Redeeming then return end
-    Redeeming = true
-
-    task.spawn(function()
-        for _, Code in ipairs(Codes) do
-            pcall(function()
-                RedeemRemote:InvokeServer(Code)
-            end)
-            task.wait(1)
-        end
-        Redeeming = false
-    end)
-end
-
--- UI
-Window:Tag({
-    Title = "v0.0.1",
-    Icon = "github",
-    Color = Color3.fromHex("#30ff6a"),
-    Radius = 10
-})
-
-Window:Tag({
-    Title = "Beta Test",
-    Icon = "shield-check",
-    Color = Color3.fromHex("#3aa0ff"),
-    Radius = 10
-})
-
-Window:Tag({
-    Title = "Mobile",
-    Icon = "smartphone",
-    Color = Color3.fromHex("#ffaa00"),
-    Radius = 10
-})
 
 local Tabs = {
     Main = Window:Tab({Title = "Main", Icon = "house"}),
-    sMain = Window:Tab({Title = "SettingsFarm", Icon = "house"}),
     Item = Window:Tab({Title = "Item", Icon = "sword"}),
     Buy = Window:Tab({Title = "Buy", Icon = "shopping-cart"}),
     Teleport = Window:Tab({Title = "Teleport", Icon = "map-pin"}),
     Settings = Window:Tab({Title = "Settings", Icon = "settings"})
 }
 
-AddElement(Tabs.Main, "Toggle", {
+-- UI: MAIN
+Add(Tabs.Main, "Toggle", {
     Title = "Auto Farm",
     Desc = "Farm",
     Flag = "AutoFarm",
     Value = false,
     Callback = function(State)
+        Cfg.Farm = State
         if State then
-            _G.Farm = true
-            MaxFarmLevelNotified = false
-
-            if CheckFarmLevelLimit() then return end
-
-            AutoFarm()
-            AutoEquip()
-            AutoQuest()
-            AutoM1()
-            AutoSkill()
+            CapNotified = false
+            if not FarmBlocked() then StartFarmLoops() end
         else
-            _G.Farm = false
-            StopFarm()
             LockedMob = nil
+            StopFarm()
         end
     end
 })
 
-AddElement(Tabs.Main, "Dropdown", {
+Add(Tabs.Main, "Dropdown", {
     Title = "Farm Method",
     Desc = "เปลี่ยนตำแหน่งฟาร์มแบบ Real-time",
     Values = {"Above", "Behind", "Below"},
     Value = {"Above"},
     Flag = "FarmMode_Config",
     Callback = function(Value)
-        local Mode = GetDropdown(Value)
-        _G.FarmMode = ({
-            Behind = "Behind",
-            Below = "Under",
-            Upper = "Above",
-            Above = "Above"
-        })[Mode] or "Above"
+        Cfg.FarmMode = GetDropdown(Value) or "Above"
     end
 })
 
-AddElement(Tabs.Main, "Slider", {
+Add(Tabs.Main, "Slider", {
     Title = "Farm Distance",
     Flag = "FarmDist_Value",
     Value = {Min = 0, Max = 15, Default = 7},
-    Callback = function(Value)
-        _G.FarmDistance = Value
-    end
+    Callback = function(Value) Cfg.FarmDistance = Value end
 })
 
-AddElement(Tabs.Main, "Dropdown", {
+Add(Tabs.Main, "Dropdown", {
     Title = "Weapon Type",
     Desc = "เลือกประเภทอาวุธสำหรับ Auto Equip",
     Values = {"Melee", "Sword", "Fruit"},
     Value = {"Melee"},
     Flag = "WeaponType_Config",
     Callback = function(Value)
-        _G.WeaponType = GetDropdown(Value) or "Melee"
-        if _G.Farm then AutoEquip() end
+        Cfg.WeaponType = GetDropdown(Value) or "Melee"
+        EquipToolNow()
     end
 })
 
-AddElement(Tabs.Main, "Toggle", {
+Add(Tabs.Main, "Toggle", {
     Title = "Auto Stats",
     Desc = "เปิด/ปิดระบบอัปสเตตัสอัตโนมัติ",
     Flag = "AutoStats",
     Value = false,
     Callback = function(State)
-        _G.AutoStats = State
-        if State then StartAutoStats() end
+        Cfg.AutoStats = State
+        if State then
+            StartLoop("Stats", function() return Cfg.AutoStats end, STATS_DELAY, AddStats)
+        end
     end
 })
 
-AddElement(Tabs.Main, "Dropdown", {
+Add(Tabs.Main, "Dropdown", {
     Title = "Select Stats",
     Desc = "เลือกสเตตัสที่ต้องการอัป",
     Values = {"Melee", "Defense", "Sword", "DevilFruit"},
@@ -1185,39 +917,35 @@ AddElement(Tabs.Main, "Dropdown", {
     Multi = true,
     Flag = "Stats_Config",
     Callback = function(Options)
-        _G.SelectedStats = type(Options) == "table" and Options or {}
+        Cfg.SelectedStats = type(Options) == "table" and Options or {}
         StatsIndex = 1
     end
 })
 
-AddElement(Tabs.Main, "Slider", {
+Add(Tabs.Main, "Slider", {
     Title = "Stats Amount",
     Desc = "จำนวนพอยต์ต่อครั้ง",
     Flag = "StatsAmount_Config",
     Value = {Min = 1, Max = 100, Default = 10},
-    Callback = function(Value)
-        _G.StatsAmount = Value
-    end
+    Callback = function(Value) Cfg.StatsAmount = Value end
 })
 
-AddElement(Tabs.Main, "Toggle", {
+Add(Tabs.Main, "Toggle", {
     Title = "Auto Skill",
     Desc = "กดสกิลอัตโนมัติพร้อมเล็งไปยังมอนที่ฟาร์ม",
     Flag = "AutoSkill",
     Value = true,
     Callback = function(State)
-        _G.AutoSkillEnabled = State
-        _G.SkillAimEnabled = State
-
-        if State and _G.Farm then
-            AutoSkill()
+        Cfg.AutoSkill = State
+        if State and Cfg.Farm then
+            StartFarmLoops()
         else
-            _G.SkillAimTarget = nil
+            AimTarget = nil
         end
     end
 })
 
-AddElement(Tabs.Main, "Dropdown", {
+Add(Tabs.Main, "Dropdown", {
     Title = "Select Skills",
     Desc = "เลือกปุ่มสกิลที่ต้องการให้กดอัตโนมัติ",
     Values = {"Z", "X", "C", "V", "E"},
@@ -1225,165 +953,121 @@ AddElement(Tabs.Main, "Dropdown", {
     Multi = true,
     Flag = "AutoSkillKeys",
     Callback = function(Options)
-        _G.AutoSkillKeys = type(Options) == "table" and Options or {}
+        Cfg.SkillKeys = type(Options) == "table" and Options or {}
     end
 })
 
-AddElement(Tabs.Main, "Button", {
+Add(Tabs.Main, "Button", {
     Title = "Redeem All Codes",
     Desc = "แลกโค้ดทั้งหมดอัตโนมัติ",
-    Callback = function()
-        RedeemAllCodes()
-    end
+    Callback = RedeemAllCodes
 })
 
-AddElement(Tabs.Settings, "Toggle", {
-    Title = "Auto Haki",
-    Desc = "Auto enable Armament Haki",
-    Flag = "AutoHaki",
-    Value = true,
-    Callback = function(State)
-        ToggleHaki(State)
-    end
-})
-
-AddElement(Tabs.Settings, "Toggle", {
-    Title = "Hide Popup",
-    Desc = "ซ่อนหน้าต่าง Popup",
-    Flag = "HidePopup",
-    Value = true,
-    Callback = function(State)
-        _G.HidePopupEnabled = State
-        if State then
-            HidePopup()
+-- UI: BUY
+for _, Shop in ipairs({
+    {"Water Style", "WaterStyleShop"},
+    {"Dark Leg", "DarkLegShop"},
+    {"Dragon Claw", "DragonClawShop"},
+    {"Electro", "ElectroShop"},
+    {"Cyborg", "CyborgShop"}
+}) do
+    Add(Tabs.Buy, "Button", {
+        Title = Shop[1],
+        Callback = function()
+            task.spawn(Interact, NPCFolder:FindFirstChild(Shop[2]), Shop[2])
         end
-    end
-})
+    })
+end
 
-AddElement(Tabs.Buy, "Button", {
-    Title = "Water Style",
-    Callback = function()
-        task.spawn(WaterStyleShop)
-    end
-})
-
-AddElement(Tabs.Buy, "Button", {
-    Title = "Dark Leg",
-    Callback = function()
-        task.spawn(DarkLegShop)
-    end
-})
-
-AddElement(Tabs.Buy, "Button", {
-    Title = "Dragon Claw",
-    Callback = function()
-        task.spawn(DragonClawShop)
-    end
-})
-
-AddElement(Tabs.Buy, "Button", {
-    Title = "Electro",
-    Callback = function()
-        task.spawn(ElectroShop)
-    end
-})
-
-AddElement(Tabs.Buy, "Button", {
-    Title = "Cyborg",
-    Callback = function()
-        task.spawn(CyborgShop)
-    end
-})
-
-AddElement(Tabs.Teleport, "Button", {
-    Title = "Elite Pirate1",
+-- UI: TELEPORT
+Add(Tabs.Teleport, "Button", {
+    Title = "Elite Pirate",
     Desc = "Interact with Elite Pirate",
     Callback = function()
-        task.spawn(RunElitePirate)
+        local Folder = RS:FindFirstChild("NPC")
+        task.spawn(Interact, Folder and Folder:FindFirstChild("Elite Pirate"), "Elite Pirate")
     end
 })
 
-AddElement(Tabs.Teleport, "Button", {
-    Title = "Elite Pirate2",
-    Desc = "Interact with Elite Pirate",
-    Callback = function()
-        task.spawn(RunElitePirate)
-    end
-})
-
-AddElement(Tabs.Teleport, "Button", {
-    Title = "The Squid3",
+Add(Tabs.Teleport, "Button", {
+    Title = "The Squid",
     Desc = "Interact with The Squid",
     Callback = function()
-        task.spawn(RunTheSquid)
+        task.spawn(Interact, NPCFolder:FindFirstChild("The Squid"), "The Squid")
     end
 })
 
--- SERVER EVENTS STATUS
+-- UI: SERVER EVENTS
 local StatusParagraph = Tabs.Item:Paragraph({
     Title = "Server Events Status",
     Desc = "Fetching data...",
     Icon = "lucide-clock"
 })
 
-local LastStatusText
+local function EventStatus(Text)
+    local Spawned = Text == "0" or Text == "Spawned" or Text == "UNLEASHED"
+    return Spawned and "SPAWNED!!🟢" or Text
+end
 
 task.spawn(function()
+    local Last
     while task.wait(1) do
         pcall(function()
-            local SeaText = RS:GetAttribute("SeaMonsterSpawnText") or "N/A"
-            local GhostText = RS:GetAttribute("GhostShipSpawnText") or "N/A"
-            local IsHydra = RS:GetAttribute("Hydra")
-
-            local function CheckStatus(Text)
-                return (Text == "0" or Text == "Spawned" or Text == "UNLEASHED")
-                    and "SPAWNED!!🟢" or Text
-            end
-
-            local NewStatus = string.format(
+            local Text = string.format(
                 "🌊 %s: %s\n🚢 Ghost Ship: %s",
-                IsHydra and "Hydra" or "Sea Monster",
-                CheckStatus(SeaText),
-                CheckStatus(GhostText)
+                RS:GetAttribute("Hydra") and "Hydra" or "Sea Monster",
+                EventStatus(RS:GetAttribute("SeaMonsterSpawnText") or "N/A"),
+                EventStatus(RS:GetAttribute("GhostShipSpawnText") or "N/A")
             )
-
-            if NewStatus ~= LastStatusText then
-                LastStatusText = NewStatus
-                StatusParagraph:SetDesc(NewStatus)
+            if Text ~= Last then
+                Last = Text
+                StatusParagraph:SetDesc(Text)
             end
         end)
     end
 end)
 
--- SETTINGS
-AddElement(Tabs.Settings, "Input", {
-    Title = "Webhook URL",
-    Flag = "Webhook_Config",
-    Value = "",
-    Callback = function(Text)
-        _G.WebhookURL = Text
+-- UI: SETTINGS
+Add(Tabs.Settings, "Toggle", {
+    Title = "Auto Haki",
+    Desc = "Auto enable Armament Haki",
+    Flag = "AutoHaki",
+    Value = true,
+    Callback = ToggleHaki
+})
+
+Add(Tabs.Settings, "Toggle", {
+    Title = "Hide Popup",
+    Desc = "ซ่อนหน้าต่าง Popup",
+    Flag = "HidePopup",
+    Value = true,
+    Callback = function(State)
+        Cfg.HidePopup = State
+        HidePopup()
     end
 })
 
-AddElement(Tabs.Settings, "Keybind", {
+Add(Tabs.Settings, "Input", {
+    Title = "Webhook URL",
+    Flag = "Webhook_Config",
+    Value = "",
+    Callback = function(Text) Cfg.WebhookURL = Text end
+})
+
+Add(Tabs.Settings, "Keybind", {
     Title = "Hide Menu",
     Desc = "ปุ่มสำหรับเปิด/ปิดเมนู",
     Value = "LeftControl",
     Flag = "UI_Bind",
-    Callback = function(Key)
-        _G.HideKey = Key
-    end
+    Callback = function(Key) Cfg.HideKey = Key end
 })
 
--- LOAD CONFIG
+-- LOAD CONFIG + WELCOME
 MyConfig:Load()
 
-local WelcomeFolder = "WindUI"
-local WelcomeFile = WelcomeFolder .. "/InfernoX_Welcome.dat"
+local WelcomeFile = "WindUI/InfernoX_Welcome.dat"
 
-if isfolder and not isfolder(WelcomeFolder) then
-    makefolder(WelcomeFolder)
-end
+if isfolder and not isfolder("WindUI") then makefolder("WindUI") end
 
 if isfile and isfile(WelcomeFile) then
     WindUI:Notify({
