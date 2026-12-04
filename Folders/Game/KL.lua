@@ -49,7 +49,7 @@ local SKIP_QUESTS = {
     ["Kill 1 The Ice King"] = true,
     ["Kill 1 Dark Beard"] = true,
     ["Kill 1 The Crimson Demon"] = true,
-    ["Kill 1 Lucidus"] = true
+    ["Kill 1 Lucidus"] = true,
 }
 local CODES = {
     "4BVISITS", "MOBILEFIXED", "HALLOWEENRESET", "TRADE8SLOTS", "PITYSYSTEM",
