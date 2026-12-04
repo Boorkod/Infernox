@@ -48,7 +48,8 @@ local REPEAT_TIMEOUT = 8
 local SKIP_QUESTS = {
     ["Kill 1 The Ice King"] = true,
     ["Kill 1 Dark Beard"] = true,
-    ["Kill 1 The Crimson Demon"] = true
+    ["Kill 1 The Crimson Demon"] = true,
+    ["Kill 1 Lucidus"] = true
 }
 local CODES = {
     "4BVISITS", "MOBILEFIXED", "HALLOWEENRESET", "TRADE8SLOTS", "PITYSYSTEM",
@@ -59,6 +60,7 @@ local CODES = {
 local SPAWN_POINTS = {
  ["Dory [Lv. 350]"] = Vector3.new(-4365.7, 15.2, -2616.6),
  ["Pharaoh [Lv. 3175]"] = Vector3.new(1891.0, 48.9, 1709.0),
+ ["Sally [Lv. 3450]"] = Vector3.new(-9588.7, 59.3, -5270.2),
 }
 
 -- UI WINDOW
